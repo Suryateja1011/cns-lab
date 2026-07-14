@@ -30,6 +30,8 @@ def create_vault():
 
     if not master_password or len(master_password) < 8:
         return jsonify(error="Master password must be at least 8 characters."), 400
+    if len(entries) > 10:
+        return jsonify(error="During the PoC, the vault is limited to exactly 10 slots."), 400
     if vault_exists():
         return jsonify(error="Vault already exists. Use /api/vault/unlock."), 400
 
@@ -76,39 +78,25 @@ def unlock_vault():
 
     entries, is_real = load_vault(master_password)
 
-    if is_real:
-        update_vault_meta(True)
-        session['failed_unlock_attempts'] = 0
-        session['unlocked']        = True
-        session['is_real']         = True
-        session['entries']         = entries
-        session['master_password'] = master_password
-        log_action('VAULT_UNLOCKED', 'Correct password', request.remote_addr)
-        return jsonify(entries=entries, is_real=True)
-
-    # Wrong password path
-    failed_attempts = session.get('failed_unlock_attempts', 0) + 1
-    session['failed_unlock_attempts'] = failed_attempts
-    update_vault_meta(False)
-    log_action('FAILED_UNLOCK', f"pwd={master_password}", request.remote_addr)
-
-    if failed_attempts <= WRONG_PASSWORD_THRESHOLD:
-        return jsonify(error="Incorrect password."), 401
-
-    # After threshold, show the decoy vault and log the honey hit
     session['unlocked']        = True
-    session['is_real']         = False
+    session['is_real']         = is_real
     session['entries']         = entries
     session['master_password'] = master_password
 
-    log_canary_hit(
-        ip            = request.remote_addr,
-        user_agent    = request.headers.get('User-Agent',''),
-        password_used = master_password,
-        ref           = 'vault_unlock'
-    )
-
-    return jsonify(entries=entries, is_real=False)
+    if is_real:
+        update_vault_meta(True)
+        log_action('VAULT_UNLOCKED', 'Correct password', request.remote_addr)
+        return jsonify(entries=entries, is_real=True)
+    else:
+        update_vault_meta(False)
+        log_action('FAILED_UNLOCK', f"pwd={master_password}", request.remote_addr)
+        log_canary_hit(
+            ip            = request.remote_addr,
+            user_agent    = request.headers.get('User-Agent',''),
+            password_used = master_password,
+            ref           = 'vault_unlock'
+        )
+        return jsonify(entries=entries, is_real=False)
 
 
 @app.get('/api/vault/entries')
@@ -133,6 +121,9 @@ def add_entry():
 
     d       = request.json
     entries = session.get('entries', [])
+
+    if len(entries) >= 10:
+        return jsonify(error="During the PoC, the vault is limited to exactly 10 slots."), 400
 
     new_entry = {
         'id':       len(entries) + 1,
@@ -189,6 +180,189 @@ def demo_attack():
         )
 
     return jsonify(is_real=is_real, entries=entries, password_tried=pwd, total=len(entries))
+
+# ── Offline Attack Simulation ─────────────────────────────────────────────────
+
+@app.post('/api/demo/offline-attack')
+def offline_attack_demo():
+    """
+    Simulate an offline brute-force attacker.
+    Returns two phase results:
+      phase1 — classic AES-CBC (immediate padding failure on wrong key)
+      phase2 — DTE Honey Encryption (always succeeds, decoy returned)
+    """
+    import json as _json, time as _time
+    from Crypto.Cipher import AES as _AES
+    from Crypto.Protocol.KDF import PBKDF2 as _PBKDF2
+    from Crypto.Random import get_random_bytes as _rnd
+    from Crypto.Util.Padding import pad as _pad, unpad as _unpad
+    from honey_encryption import encrypt_vault as _enc, decrypt_vault as _dec
+
+    wordlist = request.json.get('wordlist', [
+        "password","123456","admin","letmein","qwerty",
+        "dragon","iloveyou","monkey","master","batman",
+    ])
+    real_password = request.json.get('real_password', '')
+
+    # ── Phase 1: Classic AES-CBC ─────────────────────────────────────────
+    demo_entries = [
+        {"site":"google.com","username":"demo@google.com","password":"Demo!Pass99","notes":""},
+        {"site":"github.com","username":"demo_dev","password":"G1t#Demo99","notes":""},
+    ]
+    # Encrypt with a known password (the first entry in the wordlist that matches,
+    # or we use real_password if provided, else a random one never in the list)
+    classic_pwd = real_password if real_password else "SecretNotInList!99"
+
+    salt1 = _rnd(16); iv1 = _rnd(16)
+    key1  = _PBKDF2(classic_pwd.encode(), salt1, dkLen=32, count=200_000)
+    ct1   = _AES.new(key1, _AES.MODE_CBC, iv1).encrypt(
+                _pad(_json.dumps(demo_entries).encode(), _AES.block_size))
+    classic_blob = salt1 + iv1 + ct1
+
+    phase1 = []
+    for guess in wordlist:
+        t0 = _time.perf_counter()
+        s1 = classic_blob[:16]; i1 = classic_blob[16:32]; c1 = classic_blob[32:]
+        k  = _PBKDF2(guess.encode(), s1, dkLen=32, count=200_000)
+        try:
+            plain = _unpad(_AES.new(k, _AES.MODE_CBC, i1).decrypt(c1), _AES.block_size)
+            _json.loads(plain.decode())
+            cracked = True
+        except Exception:
+            cracked = False
+        elapsed = round(_time.perf_counter() - t0, 3)
+        phase1.append({"password": guess, "cracked": cracked,
+                       "result": "CRACKED" if cracked else "INVALID_PADDING",
+                       "time_s": elapsed})
+
+    # ── Phase 2: DTE Honey Encryption ───────────────────────────────────
+    if not vault_exists():
+        return jsonify(error="No vault found. Create one first."), 404
+
+    with open('honeyvault.enc', 'rb') as f:
+        dte_blob = f.read()
+
+    phase2 = []
+    for guess in wordlist:
+        t0 = _time.perf_counter()
+        entries, is_real = _dec(dte_blob, guess)
+        elapsed = round(_time.perf_counter() - t0, 3)
+        sample = entries[0] if entries else {}
+        phase2.append({
+            "password":  guess,
+            "cracked":   False,          # never truly cracked by padding alone
+            "is_real":   is_real,
+            "result":    "REAL" if is_real else "DECOY",
+            "entries":   len(entries),
+            "sample_site": sample.get("site", ""),
+            "sample_user": sample.get("username", "")[:28],
+            "time_s":    elapsed,
+        })
+
+    return jsonify(phase1=phase1, phase2=phase2,
+                   vault_size=len(dte_blob))
+
+@app.post('/api/demo/offline-attack/guess')
+def offline_attack_guess():
+    """
+    Simulate an offline brute-force attacker for a single password guess.
+    Returns:
+      password - the guess
+      aes_result - result of classic AES-CBC (cracked: bool, result: str, time_s: float)
+      honey_result - result of DTE (is_real: bool, result: str, entries: int, sample_site: str, sample_user: str, sample_pass: str, time_s: float, entries_list: list)
+      attacker_analysis - analysis text for both schemes
+    """
+    import json as _json, time as _time, hashlib as _hashlib
+    from Crypto.Cipher import AES as _AES
+    from Crypto.Protocol.KDF import PBKDF2 as _PBKDF2
+    from Crypto.Random import get_random_bytes as _rnd
+    from Crypto.Util.Padding import pad as _pad, unpad as _unpad
+    from honey_encryption import decrypt_vault as _dec
+
+    d = request.json
+    guess = d.get('password', '')
+    real_password = d.get('real_password', '')
+
+    # 1. Classic AES-CBC
+    demo_entries = [
+        {"site":"google.com","username":"demo@google.com","password":"Demo!Pass99","notes":""},
+        {"site":"github.com","username":"demo_dev","password":"G1t#Demo99","notes":""},
+    ]
+    classic_pwd = real_password if real_password else "SecretNotInList!99"
+
+    # Derive salt & iv deterministically from classic_pwd so the ciphertext is stable
+    pwd_hash = _hashlib.sha256(classic_pwd.encode()).digest()
+    salt1 = pwd_hash[:16]
+    iv1 = pwd_hash[16:32]
+    key1  = _PBKDF2(classic_pwd.encode(), salt1, dkLen=32, count=200_000)
+    ct1   = _AES.new(key1, _AES.MODE_CBC, iv1).encrypt(
+                _pad(_json.dumps(demo_entries).encode(), _AES.block_size))
+    classic_blob = salt1 + iv1 + ct1
+
+    # Attempt decryption of classic
+    t0 = _time.perf_counter()
+    s1 = classic_blob[:16]; i1 = classic_blob[16:32]; c1 = classic_blob[32:]
+    k  = _PBKDF2(guess.encode(), s1, dkLen=32, count=200_000)
+    try:
+        plain = _unpad(_AES.new(k, _AES.MODE_CBC, i1).decrypt(c1), _AES.block_size)
+        _json.loads(plain.decode())
+        cracked = True
+    except Exception:
+        cracked = False
+    elapsed_aes = round(_time.perf_counter() - t0, 3)
+
+    aes_result = {
+        "cracked": cracked,
+        "result": "CRACKED" if cracked else "INVALID_PADDING",
+        "time_s": elapsed_aes
+    }
+
+    # 2. DTE Honey Encryption
+    if not vault_exists():
+        return jsonify(error="No vault found. Create one first."), 404
+
+    with open('honeyvault.enc', 'rb') as f:
+        dte_blob = f.read()
+
+    t0 = _time.perf_counter()
+    entries, is_real = _dec(dte_blob, guess)
+    elapsed_honey = round(_time.perf_counter() - t0, 3)
+    sample = entries[0] if entries else {}
+
+    # Attacker analysis helper
+    if is_real:
+        attacker_analysis = {
+            "aes_heading": "Real Password Entered",
+            "aes": "Correct password matches classic vault's PBKDF2 hash. Decrypted actual credentials successfully.",
+            "honey_heading": "Real Password Entered",
+            "honey": "Correct password matches vault key. Decrypted and decoded the authentic database entries."
+        }
+    else:
+        attacker_analysis = {
+            "aes_heading": "❌ Invalid Padding",
+            "aes": "The derived key produced random garbage bytes. The final bytes failed the PKCS#7 padding validation. The attacker immediately knows this password is wrong and discards it.",
+            "honey_heading": "✅ Valid Vault Produced",
+            "honey": "The derived key decrypted the vault to a random byte string. The DTE successfully mapped it into a realistic vault schema. No padding errors occur, and the attacker cannot distinguish this decoy vault from the real one without online validation."
+        }
+
+    honey_result = {
+        "is_real": is_real,
+        "result": "REAL" if is_real else "DECOY",
+        "entries": len(entries),
+        "sample_site": sample.get("site", ""),
+        "sample_user": sample.get("username", "")[:28],
+        "sample_pass": sample.get("password", ""),
+        "time_s": elapsed_honey,
+        "entries_list": entries
+    }
+
+    return jsonify(
+        password=guess,
+        aes_result=aes_result,
+        honey_result=honey_result,
+        attacker_analysis=attacker_analysis
+    )
+
 # ── Canary beacon ─────────────────────────────────────────────────────────────
 
 @app.get('/canary')

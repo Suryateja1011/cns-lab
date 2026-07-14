@@ -7,6 +7,7 @@ import Unlock from "./pages/Unlock";
 import Vault from "./pages/Vault";
 import Demo from "./pages/Demo";
 import CanaryLog from "./pages/CanaryLog";
+import OfflineAttack from "./pages/OfflineAttack";
 import "./index.css";
 
 // Separate component so it can access VaultContext
@@ -24,6 +25,7 @@ function AppRoutes() {
         <Route path="/vault" element={<Vault />} />
         <Route path="/demo" element={<Demo />} />
         <Route path="/canary" element={<CanaryLog />} />
+        <Route path="/offline-attack" element={<OfflineAttack />} />
       </Routes>
     </>
   );

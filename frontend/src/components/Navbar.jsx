@@ -42,15 +42,23 @@ export default function Navbar() {
                         <Link to="/demo" style={{ color: "var(--muted)", textDecoration: "none", fontSize: "0.88rem", fontWeight: 500 }}>
                             ⚡ Demo
                         </Link>
+                        <Link to="/offline-attack" style={{ color: "var(--muted)", textDecoration: "none", fontSize: "0.88rem", fontWeight: 500 }}>
+                            💻 Offline Attack
+                        </Link>
                         <Link to="/canary" style={{ color: "var(--muted)", textDecoration: "none", fontSize: "0.88rem", fontWeight: 500 }}>
                             🚨 Attack Log
                         </Link>
                     </>
                 )}
                 {!unlocked && (
-                    <Link to="/demo" style={{ color: "var(--muted)", textDecoration: "none", fontSize: "0.88rem" }}>
-                        ⚡ Demo
-                    </Link>
+                    <>
+                        <Link to="/demo" style={{ color: "var(--muted)", textDecoration: "none", fontSize: "0.88rem" }}>
+                            ⚡ Demo
+                        </Link>
+                        <Link to="/offline-attack" style={{ color: "var(--muted)", textDecoration: "none", fontSize: "0.88rem" }}>
+                            💻 Offline Attack
+                        </Link>
+                    </>
                 )}
 
                 {/* Session status badge */}

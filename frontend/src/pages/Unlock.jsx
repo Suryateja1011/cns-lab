@@ -85,7 +85,7 @@ export default function Unlock() {
                         </div>
 
                         <p className="text-center mt-2" style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
-                            Demo password: <code style={{ color: "var(--purple)" }}>CorrectHorse@99</code>
+                            Demo password: <code style={{ color: "var(--purple)" }}>MasterPassword123!</code>
                         </p>
                     </div>
                 )}
