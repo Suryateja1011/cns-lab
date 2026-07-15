@@ -14,7 +14,10 @@ from database import (
 )
 
 app = Flask(__name__)
-app.secret_key = os.urandom(24)
+# Use a stable secret key so session cookies survive server restarts.
+# os.urandom(24) would generate a NEW key on every restart, invalidating all
+# active sessions and causing users to appear "logged out" mid-session.
+app.secret_key = os.environ.get('HONEYVAULT_SECRET', 'hv-stable-session-key-change-in-production-2026')
 CORS(app, supports_credentials=True, origins=["http://localhost:5173"])
 
 # Unlock policy: only show honey vault decoy after this many wrong unlock attempts
@@ -138,8 +141,12 @@ def add_entry():
     entries.append(new_entry)
     session['entries'] = entries
 
-    # ← Re-encrypt and save vault file with updated entries
+    # Re-encrypt and save vault file with updated entries.
+    # SAFETY GUARD: never overwrite the vault if master_password is missing from
+    # the session (e.g. after a server restart invalidated the old cookie).
     master_password = session.get('master_password', '')
+    if not master_password:
+        return jsonify(error="Session expired. Please lock and unlock the vault again before adding entries."), 401
     save_vault(entries, master_password)
 
     return jsonify(status='added', entry=new_entry)
@@ -180,6 +187,110 @@ def demo_attack():
         )
 
     return jsonify(is_real=is_real, entries=entries, password_tried=pwd, total=len(entries))
+
+# ── DTE Simulator ─────────────────────────────────────────────────────────────
+
+@app.post('/api/dte/simulate')
+def dte_simulate():
+    """
+    Step-by-step DTE simulation for educational purposes.
+    Returns the full breakdown of how a wrong password produces a plausible decoy vault.
+    """
+    from honey_encryption import (
+        derive_key, SALT_SIZE, IV_SIZE,
+        DECOY_SITES, DECOY_USERNAMES, DECOY_PASSWORDS, DECOY_NOTES
+    )
+    from Crypto.Cipher import AES as _AES
+    import hashlib as _hl
+
+    pwd = (request.json or {}).get('password', 'dragon')
+
+    if not vault_exists():
+        return jsonify(error="No vault found. Create one first."), 404
+
+    with open('honeyvault.enc', 'rb') as f:
+        data = f.read()
+
+    salt      = data[:SALT_SIZE]
+    nonce     = data[SALT_SIZE : SALT_SIZE + IV_SIZE]
+    ct        = data[SALT_SIZE + IV_SIZE : SALT_SIZE + IV_SIZE + 480]
+
+    # Step 1 — key derivation
+    key     = derive_key(pwd, salt)
+
+    # Step 2 — AES-CTR decryption (always succeeds, no error possible)
+    cipher  = _AES.new(key, _AES.MODE_CTR, nonce=nonce)
+    payload = cipher.decrypt(ct)
+
+    # Step 3 — magic header check
+    magic_got  = payload[0:4]
+    is_real    = (magic_got == b'HNYV')
+
+    # Step 4 — per-slot DTE seed extraction
+    slots = []
+    for i in range(10):
+        offset    = 8 + i * 47
+        chunk     = payload[offset : offset + 47]
+
+        site_seed = int.from_bytes(chunk[0:4],   'little')
+        user_seed = int.from_bytes(chunk[4:8],   'little')
+        pass_seed = int.from_bytes(chunk[8:12],  'little')
+        note_seed = int.from_bytes(chunk[12:16], 'little')
+        date_seed = int.from_bytes(chunk[16:20], 'little')
+
+        site_idx  = site_seed % len(DECOY_SITES)
+        user_idx  = user_seed % len(DECOY_USERNAMES)
+        pass_idx  = pass_seed % len(DECOY_PASSWORDS)
+        note_idx  = note_seed % len(DECOY_NOTES)
+
+        site      = DECOY_SITES[site_idx]
+        base_user = DECOY_USERNAMES[user_idx]
+        username  = f"{base_user}@{site}"
+        password  = DECOY_PASSWORDS[pass_idx]
+        notes     = DECOY_NOTES[note_idx]
+
+        year  = 2021 + (date_seed % 4)
+        month = 1 + ((date_seed >> 4) % 12)
+        day   = 1 + ((date_seed >> 8) % 28)
+
+        slots.append({
+            'slot':           i,
+            'raw_hex':        chunk[:20].hex(),         # first 20 bytes for display
+            'site_seed':      site_seed,
+            'site_mod':       len(DECOY_SITES),
+            'site_index':     site_idx,
+            'site':           site,
+            'user_seed':      user_seed,
+            'user_mod':       len(DECOY_USERNAMES),
+            'user_index':     user_idx,
+            'username':       username,
+            'pass_seed':      pass_seed,
+            'pass_mod':       len(DECOY_PASSWORDS),
+            'pass_index':     pass_idx,
+            'password':       password,
+            'note_seed':      note_seed,
+            'note_mod':       len(DECOY_NOTES),
+            'note_index':     note_idx,
+            'notes':          notes,
+            'created':        f"{year}-{month:02d}-{day:02d}",
+        })
+
+    return jsonify(
+        password         = pwd,
+        key_hex          = key.hex(),
+        key_preview      = key[:8].hex() + '…',
+        salt_hex         = salt.hex(),
+        nonce_hex        = nonce.hex(),
+        payload_preview  = payload[:24].hex(),
+        magic_expected   = '484e5956',
+        magic_got        = magic_got.hex(),
+        is_real          = is_real,
+        total_sites      = len(DECOY_SITES),
+        total_usernames  = len(DECOY_USERNAMES),
+        total_passwords  = len(DECOY_PASSWORDS),
+        total_notes      = len(DECOY_NOTES),
+        slots            = slots,
+    )
 
 # ── Offline Attack Simulation ─────────────────────────────────────────────────
 

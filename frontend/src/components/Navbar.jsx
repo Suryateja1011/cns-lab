@@ -45,6 +45,9 @@ export default function Navbar() {
                         <Link to="/offline-attack" style={{ color: "var(--muted)", textDecoration: "none", fontSize: "0.88rem", fontWeight: 500 }}>
                             💻 Offline Attack
                         </Link>
+                        <Link to="/dte" style={{ color: "var(--muted)", textDecoration: "none", fontSize: "0.88rem", fontWeight: 500 }}>
+                            🧬 DTE Simulator
+                        </Link>
                         <Link to="/canary" style={{ color: "var(--muted)", textDecoration: "none", fontSize: "0.88rem", fontWeight: 500 }}>
                             🚨 Attack Log
                         </Link>
@@ -57,6 +60,9 @@ export default function Navbar() {
                         </Link>
                         <Link to="/offline-attack" style={{ color: "var(--muted)", textDecoration: "none", fontSize: "0.88rem" }}>
                             💻 Offline Attack
+                        </Link>
+                        <Link to="/dte" style={{ color: "var(--muted)", textDecoration: "none", fontSize: "0.88rem" }}>
+                            🧬 DTE Simulator
                         </Link>
                     </>
                 )}

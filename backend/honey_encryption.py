@@ -42,11 +42,81 @@ TOKENS = [
 ]
 
 POPULAR_SITES = [
+    # Top global websites — used for real-entry encoding shortcuts
     "google.com", "facebook.com", "youtube.com", "yahoo.com", "amazon.com",
     "wikipedia.org", "twitter.com", "netflix.com", "github.com", "linkedin.com",
     "reddit.com", "instagram.com", "microsoft.com", "apple.com", "pinterest.com",
     "paypal.com", "ebay.com", "wordpress.com", "tumblr.com", "imgur.com",
     "stackoverflow.com", "imdb.com", "office.com", "adobe.com", "spotify.com"
+]
+
+# ── Extended realistic pools — used exclusively for decoy generation ───────────
+
+DECOY_SITES = [
+    # Social / communication
+    "google.com", "facebook.com", "instagram.com", "twitter.com", "linkedin.com",
+    "reddit.com", "pinterest.com", "tumblr.com", "discord.com", "telegram.org",
+    "whatsapp.com", "snapchat.com", "tiktok.com", "quora.com", "medium.com",
+    # Entertainment
+    "youtube.com", "netflix.com", "spotify.com", "twitch.tv", "hulu.com",
+    "disneyplus.com", "primevideo.com", "soundcloud.com", "pandora.com", "imdb.com",
+    # Shopping / finance
+    "amazon.com", "ebay.com", "paypal.com", "shopify.com", "etsy.com",
+    "walmart.com", "target.com", "bestbuy.com", "aliexpress.com", "stripe.com",
+    "chase.com", "bankofamerica.com", "wellsfargo.com", "coinbase.com", "robinhood.com",
+    # Productivity / work
+    "microsoft.com", "office.com", "google.com", "dropbox.com", "slack.com",
+    "zoom.us", "notion.so", "trello.com", "asana.com", "figma.com",
+    "atlassian.com", "github.com", "gitlab.com", "bitbucket.org", "jira.atlassian.com",
+    # Cloud / tech
+    "adobe.com", "canva.com", "cloudflare.com", "digitalocean.com", "heroku.com",
+    "apple.com", "samsung.com", "dell.com", "hp.com", "lenovo.com",
+    # News / education
+    "nytimes.com", "bbc.com", "cnn.com", "theguardian.com", "forbes.com",
+    "coursera.org", "udemy.com", "khanacademy.org", "duolingo.com", "edx.org",
+    # Travel / lifestyle
+    "booking.com", "airbnb.com", "uber.com", "doordash.com", "grubhub.com",
+    "expedia.com", "tripadvisor.com", "lyft.com", "yelp.com", "opentable.com",
+    # Misc real services
+    "wordpress.com", "stackoverflow.com", "wikipedia.org", "yahoo.com", "ebay.com",
+    "mailchimp.com", "hubspot.com", "salesforce.com", "zendesk.com", "intercom.com",
+]
+
+DECOY_USERNAMES = [
+    "alex.johnson", "maria.garcia", "david.chen", "emma.wilson", "james.brown",
+    "olivia.taylor", "liam.anderson", "sophia.martinez", "noah.davis", "isabella.jones",
+    "michael.smith", "emily.johnson", "daniel.williams", "ashley.brown", "matthew.jones",
+    "jessica.miller", "christopher.davis", "sarah.wilson", "ryan.moore", "brittany.taylor",
+    "kevin.thomas", "amanda.jackson", "jason.white", "stephanie.harris", "andrew.martin",
+    "megan.thompson", "joshua.garcia", "rachel.martinez", "tyler.robinson", "kayla.clark",
+    "admin", "support", "info", "contact", "billing", "service", "sales",
+    "john.doe", "jane.smith", "test.user", "webmaster", "office", "staff",
+    "alex", "sam.jones", "charlie", "taylor.reed", "morgan.lee", "jordan.kim",
+    "pat.nguyen", "casey.robinson", "drew.harris", "quinn.walker", "riley.hall",
+]
+
+DECOY_PASSWORDS = [
+    # Common human-chosen passwords (realistic, not random garbage)
+    "Summer2023!", "Dragon#8821", "Dolphin$42", "Tiger2022@",
+    "Mountain!99", "Sunrise#77", "Winter2024!", "Galaxy@1234",
+    "Falcon$2023", "Rocket#456", "Phoenix2024!", "Viking@333",
+    "Thunder#99", "Ocean$2022", "Jungle2023!", "Eagle#7777",
+    "Crystal@44", "Ninja$2024", "Wolf#2023!", "Shadow@789",
+    "Lightning!55", "Panther$33", "Falcon#2022", "Storm@2024",
+    "Desert!456", "Forest#88", "Marble$2023", "River@1234",
+    "Comet#2022!", "Planet@555", "Safari2024!", "Ember#9900",
+    "Prism$1234", "Blaze@2023", "Lunar#777!", "Solar$2024",
+    "Horizon@44", "Vertex#88", "Aurora$2022", "Zenith@2024",
+    "Cascade!55", "Vortex#21", "Nebula$99", "Stratus@2023",
+    "Quartz!88", "Flint#2024", "Cobalt$77", "Magma@333",
+]
+
+DECOY_NOTES = [
+    "Personal account", "Work login", "Main account",
+    "Primary email", "Secondary account", "Shopping account",
+    "Social media", "Banking", "Streaming service",
+    "Cloud storage", "Work email", "Developer account",
+    "Newsletter", "Gaming", "Side project",
 ]
 
 POPULAR_USERNAMES = [
@@ -259,6 +329,46 @@ def generate_mock_entry(i: int) -> dict:
         'notes': notes
     }
 
+
+def generate_decoy_entry(raw_bytes: bytes, index: int) -> dict:
+    """
+    Generate a realistic-looking decoy entry using raw bytes as a deterministic seed.
+
+    Different wrong passwords produce different decrypted bytes, and therefore
+    different but always-plausible decoy credentials. This is the DTE guarantee:
+    every key yields a valid-looking vault — the attacker cannot distinguish
+    real entries from decoys using cryptographic analysis alone.
+    """
+    # Use non-overlapping byte slices as independent seeds for each field
+    site_seed  = int.from_bytes(raw_bytes[0:4],   'little')
+    user_seed  = int.from_bytes(raw_bytes[4:8],   'little')
+    pass_seed  = int.from_bytes(raw_bytes[8:12],  'little')
+    note_seed  = int.from_bytes(raw_bytes[12:16], 'little')
+    date_seed  = int.from_bytes(raw_bytes[16:20], 'little')
+
+    site       = DECOY_SITES[site_seed % len(DECOY_SITES)]
+    base_user  = DECOY_USERNAMES[user_seed % len(DECOY_USERNAMES)]
+    username   = f"{base_user}@{site}"
+    password   = DECOY_PASSWORDS[pass_seed % len(DECOY_PASSWORDS)]
+    notes      = DECOY_NOTES[note_seed % len(DECOY_NOTES)]
+
+    # Vary created date across 2021-2024 for realism
+    year  = 2021 + (date_seed % 4)
+    month = 1 + ((date_seed >> 4) % 12)
+    day   = 1 + ((date_seed >> 8) % 28)
+    created = f"{year}-{month:02d}-{day:02d}"
+
+    return {
+        'id':        index + 1,
+        'site':      site,
+        'username':  username,
+        'password':  password,
+        'notes':     notes,
+        'created':   created,
+        'canary':    '',
+        'is_active': True
+    }
+
 # ── Encrypt / Decrypt ─────────────────────────────────────────────────────────
 
 def encrypt_vault(entries: list, master_password: str) -> bytes:
@@ -325,13 +435,15 @@ def decrypt_vault(data: bytes, master_password: str) -> tuple:
                 entries.append(entry)
         return entries, True
     else:
-        # Wrong password! Decrypted random bytes decode to plausible decoy entries.
+        # Wrong password — use DTE-seeded realistic decoy generator.
+        # Each wrong key produces a different but always-plausible vault.
         for i in range(10):
             offset = 8 + i * 47
-            entry = decode_entry(payload[offset:offset+47], i)
+            raw_chunk = payload[offset:offset+47]
+            entry = generate_decoy_entry(raw_chunk, i)
             del entry['is_active']
             if i == 0:
-                # Embed canary URL in first entry
+                # Embed canary URL in first entry so any attacker interaction is logged
                 seed_int = int(hashlib.md5(payload).hexdigest(), 16) % (2 ** 31)
                 entry['canary'] = f"http://localhost:5000/canary?ref={seed_int}&src=vault"
             entries.append(entry)
